@@ -17,20 +17,33 @@ import org.gradle.api.tasks.Exec
 
 plugins { id("media3.android-library") }
 
+// The ffmpeg native build (build_ffmpeg.sh) only works on macOS/Linux. On Windows there is
+// no host toolchain for it, so skip the native build entirely: the Java/Kotlin classes still
+// compile, and FfmpegAudioRenderer simply reports its native library as unavailable at
+// runtime (FLAC/ALAC then fall back to MediaCodec). This keeps Windows builds working
+// instead of failing configuration.
+val isWindowsBuild = Os.isFamily(Os.FAMILY_WINDOWS)
+
 android {
   namespace = "androidx.media3.decoder.ffmpeg"
 
   packaging.jniLibs.useLegacyPackaging = true
   ndkVersion = "28.2.13676358"
+
+  if (!isWindowsBuild) {
+    externalNativeBuild {
+      cmake {
+        path = file("src/main/jni/CMakeLists.txt")
+        // Should match cmake_minimum_required.
+        version = "3.21.0+"
+      }
+    }
+  }
 }
 
 if (!project.file("src/main/jni/ffmpeg").exists()) {
   throw UnsupportedOperationException("Ffmpeg not found. Did you enable submodules?")
 }
-
-android.externalNativeBuild.cmake.path = file("src/main/jni/CMakeLists.txt")
-// Should match cmake_minimum_required.
-android.externalNativeBuild.cmake.version = "3.21.0+"
 
 val assembleFfmpeg =
   tasks.register<Exec>("assembleFfmpeg") {
@@ -38,11 +51,11 @@ val assembleFfmpeg =
       when {
         Os.isFamily(Os.FAMILY_MAC) -> "darwin-x86_64"
         Os.isFamily(Os.FAMILY_UNIX) -> "linux-x86_64"
-        else ->
-          throw UnsupportedOperationException(
-            "Building with Windows is not supported. Please use WSL or a unix-based operating system."
-          )
+        // On Windows this task is skipped (see isWindowsBuild above); host is unused then.
+        else -> "linux-x86_64"
     }
+
+    onlyIf { !isWindowsBuild }
 
     val jniDir = project.file("src/main/jni")
     val libsDir = jniDir.resolve("ffmpeg/android-libs")
